@@ -6,6 +6,7 @@ import type { NpcAppearance, PlacedNpc, PlacedObject, Vec3, NpcPose } from '../s
 import { ObjectManager } from '../viewer/objects';
 import type { AsyncStorageApi } from '../worker/protocol';
 import type { CommandStack } from './commands';
+import { copiedGroups } from './groups';
 import type { PlaceAsset } from './modelBrowser';
 import { SceneNpcs, type NpcAsset } from './npcs';
 import { pointAhead } from './placeAhead';
@@ -128,6 +129,8 @@ export class SceneObjects {
 	onSelectionChange: () => void = () => {};
 	/** An armed asset or NPC was just placed: the browsers drop their pick, one placement per pick. */
 	onPlaced: () => void = () => {};
+	/** Copies were just made on top of their originals, which nothing in the scene shows: the panels say so. */
+	onDuplicated: (copies: Entity[]) => void = () => {};
 	onNotice: (text: string) => void = () => {};
 
 	private readonly controls: TransformControls;
@@ -823,14 +826,19 @@ export class SceneObjects {
 		if (n) this.onNotice(`Copied ${n} ${n === 1 ? 'item' : 'items'}`);
 	}
 
-	/** Fresh copies of entities as new ones (no baseKey carries over, spec 6.5), moved by an offset. */
+	/** Fresh copies of entities as new ones (no baseKey carries over, spec 6.5), moved by an offset and in groups of their own. */
 	private copies(entities: Entity[], offset: Vec3): Entity[] {
 		const moved = (p: Vec3): Vec3 => [p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]];
-		return entities.flatMap((e): Entity[] => {
+		const taken = [...this.entities()].flatMap((e) => this.groupOf(e) ?? []);
+		const groups = copiedGroups(entities.map((e) => this.groupOf(e)), taken);
+		return entities.flatMap((e, i): Entity[] => {
+			const group = groups[i];
 			if (e.kind === 'npc') {
 				const n = structuredClone(e.n);
 				n.id = crypto.randomUUID();
 				delete n.locked;
+				if (group) n.group = group;
+				else delete n.group;
 				n.position = moved(n.position);
 				// A preset copied from another scene comes along, so the copy stays wearable.
 				if (n.appearance.kind === 'custom' && !this.model.preset(n.appearance.presetId)) return [];
@@ -840,6 +848,8 @@ export class SceneObjects {
 			o.id = crypto.randomUUID();
 			delete o.baseKey;
 			delete o.locked;
+			if (group) o.group = group;
+			else delete o.group;
 			o.position = moved(o.position);
 			return [{ kind: 'object', o }];
 		});
@@ -867,11 +877,12 @@ export class SceneObjects {
 		this.commandAdd(pasted, `Paste ${pasted.length} ${pasted.length === 1 ? 'item' : 'items'}`);
 	}
 
-	/** Ctrl+D: copies of the selection, selected, in one command. */
+	/** Cmd+D: copies of the selection exactly where it stands, selected, in one command. */
 	duplicateSelection(): void {
-		const copies = this.copies(this.selectedEntities(), [2, 0, 2]);
+		const copies = this.copies(this.selectedEntities(), [0, 0, 0]);
 		if (!copies.length) return;
 		this.commandAdd(copies, `Duplicate ${copies.length} ${copies.length === 1 ? 'item' : 'items'}`);
+		this.onDuplicated(copies);
 	}
 
 	/** Sets each unlocked selected entity down on the terrain under it (spec 7.8). */

@@ -1715,11 +1715,11 @@ export class SceneEditor {
 		if (this.objectTool && !this.walker.active && !this.controls.locked) {
 			if (e.ctrlKey || e.metaKey) {
 				if (e.code === 'KeyC') this.objects.copySelection();
-				else if (e.code === 'KeyV') {
-					// Held down, it would stack copies on one spot.
-					if (!e.repeat) this.objects.placeAhead(this.tool === 'npcs');
-				} else if (e.code === 'KeyD') this.objects.duplicateSelection();
-				else return;
+				else if (e.code === 'KeyV' || e.code === 'KeyD') {
+					// Held down, they would stack copies on one spot.
+					if (!e.repeat && e.code === 'KeyV') this.objects.placeAhead(this.tool === 'npcs');
+					else if (!e.repeat) this.objects.duplicateSelection();
+				} else return;
 				e.preventDefault();
 				return;
 			}

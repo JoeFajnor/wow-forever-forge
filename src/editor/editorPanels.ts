@@ -47,6 +47,7 @@ import {
 	setSliderValue,
 	setStepperValue,
 	setTextValue,
+	showToast,
 	slider,
 	stepper,
 	textInput,
@@ -847,9 +848,15 @@ export class EditorPanels {
 			this.models?.clearPick();
 			this.npcLibrary?.clearPick();
 		};
+		// A copy stands exactly on its original, so only the toast tells it was made.
+		objects.onDuplicated = (copies) => {
+			const what = copies.length === 1 ? this.selectionName(copies).split(' / ').at(-1) : `${copies.length} items`;
+			showToast(`Duplicated ${what}`);
+		};
 		this.cleanups.push(() => {
 			objects.onSelectionChange = () => {};
 			objects.onPlaced = () => {};
+			objects.onDuplicated = () => {};
 		});
 	}
 

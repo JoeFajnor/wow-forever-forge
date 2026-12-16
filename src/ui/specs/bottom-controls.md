@@ -227,6 +227,14 @@ world's, or those of the last selected object or NPC. The number fields stay glo
 - Scale is uniform, so it is the same in both. NPCs only turn about the vertical, so their
   rotation is too.
 
+### 4.4 Duplicate stays in place (**Decided** 2026-12-16)
+
+**Cmd + D** puts the copies exactly on their originals (they used to land 2 yards away) and
+selects them, ready to be dragged off. Since nothing in the scene shows it, a toast says so:
+"Duplicated elwynntree01", or "Duplicated 3 items". Copies of a group get a group of their own
+(`src/editor/groups.ts`), so clicking one later doesn't select the originals with it; pasted
+copies too. Holding Cmd + D or Cmd + V down makes one copy, not a stack.
+
 ---
 
 ## 5. Questions put to design, and the answers
