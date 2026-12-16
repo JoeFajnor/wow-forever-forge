@@ -376,6 +376,8 @@ export class SceneEditor {
 			this.renderer.capabilities.getMaxAnisotropy(),
 			this.prepare,
 			(x, z) => this.model.surfaceAt(x, z),
+			(x, z) => this.model.surfaceAt(x, z) !== null && this.model.heightAt(x, z) === null,
+			(x, z, top, bottom) => this.walker.floorAt(x, z, top, bottom)?.y ?? null,
 		);
 		this.objects.onNotice = (text) => this.onNotice(text);
 		this.character = new Character(storage, supportsCompressedTextures(this.renderer), this.renderer.capabilities.getMaxAnisotropy(), this.prepare);
@@ -1709,13 +1711,15 @@ export class SceneEditor {
 			this.redo();
 			return;
 		}
-		// The Place and NPCs tools' editing keys (spec 8): copy/paste/duplicate, gizmo modes, delete.
+		// The Place and NPCs tools' editing keys (spec 8): copy, place or paste in front of the camera, duplicate, gizmo modes, delete.
 		if (this.objectTool && !this.walker.active && !this.controls.locked) {
 			if (e.ctrlKey || e.metaKey) {
 				if (e.code === 'KeyC') this.objects.copySelection();
-				else if (e.code === 'KeyV') this.objects.paste();
-				else if (e.code === 'KeyD') this.objects.duplicateSelection();
-				else return;
+				else if (e.code === 'KeyV' || e.code === 'KeyD') {
+					// Held down, they would stack copies on one spot.
+					if (!e.repeat && e.code === 'KeyV') this.objects.placeAhead(this.tool === 'npcs');
+					else if (!e.repeat) this.objects.duplicateSelection();
+				} else return;
 				e.preventDefault();
 				return;
 			}
@@ -1729,6 +1733,7 @@ export class SceneEditor {
 			if (e.code === 'KeyW') return this.objects.setGizmoMode('translate');
 			if (e.code === 'KeyE') return this.objects.setGizmoMode('rotate');
 			if (e.code === 'KeyR') return this.objects.setGizmoMode('scale');
+			if (e.code === 'KeyX' && !e.repeat) return this.objects.toggleGizmoSpace();
 			if (e.code === 'Delete' || e.code === 'Backspace') return this.objects.deleteSelection();
 			if (e.code === 'Escape') return this.objects.clearSelection();
 		}

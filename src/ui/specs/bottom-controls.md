@@ -150,7 +150,7 @@ Description "Cut a hole in terrain to allow passage into structures like cave ne
 | Module | Contents |
 |---|---|
 | Hotkeys | plain list of the editor's real bindings (§4.1) |
-| Transform | X, Y, Z number fields in a row; Rotation (degrees: an object's yaw, an NPC's facing); Scale, disabled with the note "Buildings can't be scaled." when only buildings are selected. Values apply to every selected entity; where they differ the field shows the placeholder **Mixed** (the "Multiple selections made" flow). Empty state when nothing is selected. |
+| Transform | **Global / Local** segmented control (§4.3); X, Y, Z number fields in a row; Rotation (degrees: an object's yaw, an NPC's facing); Scale, disabled with the note "Buildings can't be scaled." when only buildings are selected. Values apply to every selected entity; where they differ the field shows the placeholder **Mixed** (the "Multiple selections made" flow). Empty state when nothing is selected. |
 | Attributes (Objects) | select **Doodad set** ("Asset style" in the file) for a single selected building, disabled otherwise; **Proposed**: Name set stepper (buildings), Locked switch, Group field, the selection count, Revert to base and Restore deleted buttons where they apply |
 | Attributes (NPCs) | Name, Title fields; Pose and Idle animation selects (Mixed/Varies when the selection differs); **Proposed**: Change appearance to the picked one, the look's name, Locked, Group, count |
 | Placement (Objects, **Proposed**) | switches Align to slope, Random facing, 15° angle snap; Scale range steppers; Grid snap select |
@@ -184,6 +184,8 @@ Shortcuts 1–7 are the mode controller's; they are off while playing or while t
    Brush / Flood fill radio.
 2. **Place / Select mode is gone** for Objects and NPCs: an armed asset places on click,
    otherwise clicks select; clicking the armed tile again disarms, as the browsers already do.
+   *Revised 2026-12-16:* an armed asset is placed on whatever is under the click, buildings
+   included, so a cave's floor takes it; Shift + click still selects while one is armed.
 3. **Raise/lower is one option**: Shift raises, Cmd lowers (the editor already worked that way).
 4. **Units**: Size sliders show yards, not the file's placeholder %; Strength, Opacity and
    Clutter density show %.
@@ -202,6 +204,36 @@ Shift + drag would collide with selecting. Built: the list shows the real bindin
 through Move, Rotate and Scale on a selection (W / E / R still jump to one), and Drop to ground
 moved to **Shift + Space** (Cmd + Space is Spotlight on a Mac). Looking around went back to
 holding the right button, so a plain left drag on nothing box-selects without Shift.
+
+### 4.2 Cmd + V places in front of the camera (**Decided** 2026-12-16)
+
+With an object or NPC picked in its browser, **Cmd + V** puts it about 5 yards along the view,
+short of any wall, on the floor there (a cave's or building's as well as the terrain), or level
+with the camera where there is no floor. With nothing picked it pastes what Cmd + C copied at
+the same spot, the copies keeping their arrangement; it used to paste 2 yards from the
+originals. Built in `src/editor/placeAhead.ts`. The hotkey lists gained "Place or paste here"
+and "Copy".
+
+### 4.3 Global and Local gizmo axes (**Decided** 2026-12-16, not drawn in Figma)
+
+A text segmented control at the top of the Transform module, **Global** (default) and **Local**,
+with **X** as its key on a selection. It sets whose axes the move and rotate gizmos follow: the
+world's, or those of the last selected object or NPC. The number fields stay global in both.
+
+- An upright object's Y arrow points up in both: the model files are z-up, so the gizmo turns
+  their axes to match (`gizmoOrientation()` in `src/editor/placement.ts`).
+- Several things selected move and turn as one, along the last selected one's axes.
+- Grid snap steps along the local axes from where the drag started, not on the world's grid.
+- Scale is uniform, so it is the same in both. NPCs only turn about the vertical, so their
+  rotation is too.
+
+### 4.4 Duplicate stays in place (**Decided** 2026-12-16)
+
+**Cmd + D** puts the copies exactly on their originals (they used to land 2 yards away) and
+selects them, ready to be dragged off. Since nothing in the scene shows it, a toast says so:
+"Duplicated elwynntree01", or "Duplicated 3 items". Copies of a group get a group of their own
+(`src/editor/groups.ts`), so clicking one later doesn't select the originals with it; pasted
+copies too. Holding Cmd + D or Cmd + V down makes one copy, not a stack.
 
 ---
 

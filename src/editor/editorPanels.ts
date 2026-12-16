@@ -3,7 +3,7 @@ import type { PaintMode } from './paint';
 import type { RevertChannel } from './revert';
 import type { SceneEditor, Tool } from './sceneEditor';
 import type { Falloff, SculptMode } from './sculpt';
-import type { Entity } from './objects';
+import type { Entity, GizmoSpace } from './objects';
 import { ModelBrowser } from './modelBrowser';
 import { ObjectNames } from './objectNames';
 import { TextureBrowser } from './textureBrowser';
@@ -16,7 +16,7 @@ import { animationName } from '../formats/animationNames';
 import { POSE_LABELS, poseSequences } from '../scene/npcPoses';
 import { SideControls, dockModule, dockNote, dockRow, dockSelectionName, setModuleEmpty, type DockModule } from './sideControls';
 import type { SceneControls } from './sceneControls';
-import { MOD_PLACEHOLDER, onHotkeyFormatChange, resolveKeys } from './hotkeyFormat';
+import { MOD_PLACEHOLDER, modKey, onHotkeyFormatChange, resolveKeys } from './hotkeyFormat';
 import {
 	attachTooltip,
 	button,
@@ -31,6 +31,7 @@ import {
 	toggleSwitch,
 	radioGroup,
 	type RadioGroupHandle,
+	segmentedControl,
 	select,
 	type SelectHandle,
 	type SelectOption,
@@ -40,11 +41,13 @@ import {
 	setDisabled,
 	setHotkeyRows,
 	setRadioValue,
+	setSegmentedValue,
 	setSelectOptions,
 	setSelectValue,
 	setSliderValue,
 	setStepperValue,
 	setTextValue,
+	showToast,
 	slider,
 	stepper,
 	textInput,
@@ -89,9 +92,12 @@ const OBJECT_KEYS: HotkeyRow[] = [
 	{ label: 'Move gizmo', keys: ['W'] },
 	{ label: 'Rotate gizmo', keys: ['E'] },
 	{ label: 'Scale gizmo', keys: ['R'] },
+	{ label: 'Global / local', keys: ['X'] },
 	{ label: 'Add to selection', keys: ['Shift'], tail: 'click' },
 	{ label: 'Box select', keys: [], tail: 'drag' },
 	{ label: 'Drop to ground', keys: ['Shift', 'Space'] },
+	{ label: 'Place or paste here', keys: [MOD, 'V'] },
+	{ label: 'Copy', keys: [MOD, 'C'] },
 	{ label: 'Duplicate', keys: [MOD, 'D'] },
 	{ label: 'Delete', keys: ['Del'] },
 ];
@@ -842,9 +848,15 @@ export class EditorPanels {
 			this.models?.clearPick();
 			this.npcLibrary?.clearPick();
 		};
+		// A copy stands exactly on its original, so only the toast tells it was made.
+		objects.onDuplicated = (copies) => {
+			const what = copies.length === 1 ? this.selectionName(copies).split(' / ').at(-1) : `${copies.length} items`;
+			showToast(`Duplicated ${what}`);
+		};
 		this.cleanups.push(() => {
 			objects.onSelectionChange = () => {};
 			objects.onPlaced = () => {};
+			objects.onDuplicated = () => {};
 		});
 	}
 
@@ -867,11 +879,21 @@ export class EditorPanels {
 	}
 
 	/**
-	 * The Transform module: position, rotation (an object's yaw, an NPC's facing) and scale of
+	 * The Transform module: whose axes the gizmo follows (the fields stay global), position, rotation (an object's yaw, an NPC's facing) and scale of
 	 * everything selected, "Mixed" where they differ, dimmed with a note while nothing is.
 	 */
-	private buildTransform(): { module: DockModule; sync(entities: Entity[]): void } {
+	private buildTransform(name: string): { module: DockModule; sync(entities: Entity[]): void } {
 		const objects = this.editor.objects;
+		const space = segmentedControl({
+			name: `${name}-gizmo-space`,
+			label: 'Gizmo axes',
+			options: [
+				{ value: 'world', label: 'Global', title: "Move and rotate along the world's axes (X)" },
+				{ value: 'local', label: 'Local', title: "Move and rotate along the selection's own axes (X)" },
+			],
+			value: objects.gizmoSpace,
+			onChange: (value) => objects.setGizmoSpace(value as GizmoSpace),
+		});
 		const axis = (name: string, index: number) =>
 			this.transformField(name, undefined, (v) => objects.editSelection(`Move along ${name}`, (after) => (after.position[index] = v)));
 		const x = axis('X', 0);
@@ -888,7 +910,7 @@ export class EditorPanels {
 		const module = dockModule({
 			title: 'Transform',
 			emptyText: 'Make a selection to edit transform properties.',
-			children: [dockRow(x.root, y.root, z.root), rotation.root, scale.root, note],
+			children: [space.root, dockRow(x.root, y.root, z.root), rotation.root, scale.root, note],
 		});
 		const fields = [x, y, z, rotation, scale];
 
@@ -901,6 +923,7 @@ export class EditorPanels {
 		};
 		const sync = (entities: Entity[]) => {
 			setModuleEmpty(module, entities.length === 0);
+			setSegmentedValue(space.root, objects.gizmoSpace);
 			if (!entities.length) {
 				for (const field of fields) {
 					field.input.value = '';
@@ -964,7 +987,7 @@ export class EditorPanels {
 		const objects = this.editor.objects;
 		const place = objects.place;
 		const keysModule = dockModule({ title: 'Hotkeys', children: [this.keys({ rows: OBJECT_KEYS }).root] });
-		const transform = this.buildTransform();
+		const transform = this.buildTransform('objects');
 
 		// Attributes: a building's doodad and name sets (spec 7.8), then the common rows.
 		const doodadSet = select({
@@ -1061,7 +1084,7 @@ export class EditorPanels {
 		const objects = editor.objects;
 		const settings = objects.npcPlace;
 		const keysModule = dockModule({ title: 'Hotkeys', children: [this.keys({ rows: OBJECT_KEYS }).root] });
-		const transform = this.buildTransform();
+		const transform = this.buildTransform('npcs');
 
 		// Attributes (spec 7.9.1): name, title, pose, idle, the look, then the common rows. (Changing
 		// the look to the library's pick comes back with a place of its own in a later phase.)
@@ -1124,7 +1147,7 @@ export class EditorPanels {
 				look.textContent = this.npcLibrary?.describe(npc.appearance) ?? (npc.appearance.kind === 'creature' ? `Creature display ${npc.appearance.displayId}` : 'Custom NPC');
 			}
 			common.sync(npcs.map((n): Entity => ({ kind: 'npc', n })));
-			picked.textContent = settings.asset ? `Placing ${settings.asset.label}: click the ground to place it facing you.` : 'Nothing picked yet: pick an NPC in the NPC library.';
+			picked.textContent = settings.asset ? `Placing ${settings.asset.label}: click in the scene or press ${modKey()} + V to place it facing you.` : 'Nothing picked yet: pick an NPC in the NPC library.';
 			const player = editor.model.meta.player;
 			playing.textContent = `Playing as ${player ? (this.npcLibrary?.describe(player) ?? (player.kind === 'creature' ? `creature display ${player.displayId}` : 'a custom NPC')) : 'the default avatar (a human)'}`;
 			setDisabled(playAs, !settings.asset);

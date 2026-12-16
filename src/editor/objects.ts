@@ -6,9 +6,11 @@ import type { NpcAppearance, PlacedNpc, PlacedObject, Vec3, NpcPose } from '../s
 import { ObjectManager } from '../viewer/objects';
 import type { AsyncStorageApi } from '../worker/protocol';
 import type { CommandStack } from './commands';
+import { copiedGroups } from './groups';
 import type { PlaceAsset } from './modelBrowser';
 import { SceneNpcs, type NpcAsset } from './npcs';
-import { matrixToPlacement, objectMatrix, uprightRotation } from './placement';
+import { pointAhead } from './placeAhead';
+import { gizmoOrientation, matrixToPlacement, objectMatrix, snapAlong, uprightRotation } from './placement';
 
 /** The Place tool's settings (spec 7.8), edited by the properties panel. */
 export interface PlaceSettings {
@@ -36,6 +38,8 @@ export interface NpcPlaceSettings {
 }
 
 export type GizmoMode = 'translate' | 'rotate' | 'scale';
+/** Whose axes the move and rotate gizmos follow: the world's, or the last selected entity's own. */
+export type GizmoSpace = 'world' | 'local';
 
 const RAD = Math.PI / 180;
 const DEG = 180 / Math.PI;
@@ -43,6 +47,10 @@ const DEG = 180 / Math.PI;
 const ANGLE_SNAP = 15 * RAD;
 /** Pixels a press may move and still count as a click, not a box drag. */
 const DRAG_THRESHOLD = 4;
+/** How far (yards) up or down a floor may be from the clicked point once grid snap has moved it. */
+const SNAP_STEP_HEIGHT = 1.5;
+/** How far (yards) below the camera Cmd+V looks for a floor. */
+const FLOOR_REACH = 5000;
 const SELECTION_COLOR = 0xffc24b;
 const NPC_SELECTION_COLOR = 0x7fd4ff;
 
@@ -121,6 +129,8 @@ export class SceneObjects {
 	onSelectionChange: () => void = () => {};
 	/** An armed asset or NPC was just placed: the browsers drop their pick, one placement per pick. */
 	onPlaced: () => void = () => {};
+	/** Copies were just made on top of their originals, which nothing in the scene shows: the panels say so. */
+	onDuplicated: (copies: Entity[]) => void = () => {};
 	onNotice: (text: string) => void = () => {};
 
 	private readonly controls: TransformControls;
@@ -147,6 +157,10 @@ export class SceneObjects {
 		prepare: (object: THREE.Object3D, shadowPass?: boolean) => Promise<void>,
 		/** The terrain surface, for placing and dropping to ground. */
 		private readonly surfaceAt: (x: number, z: number) => number | null,
+		/** Whether the terrain has a hole at a point: a cave mouth, where a click goes through to what's below. */
+		private readonly holeAt: (x: number, z: number) => boolean,
+		/** The highest floor (terrain, building or solid doodad) over a point between two heights. */
+		private readonly floorAt: (x: number, z: number, top: number, bottom: number) => number | null,
 	) {
 		this.manager = new ObjectManager(storage, compressed, anisotropy, prepare);
 		this.npcs = new SceneNpcs(this.manager, model, storage);
@@ -191,6 +205,22 @@ export class SceneObjects {
 		this.onSelectionChange();
 	}
 
+	get gizmoSpace(): GizmoSpace {
+		return this.controls.space;
+	}
+
+	/** Global or Local axes for the move and rotate gizmos (scale is uniform, the same in both). */
+	setGizmoSpace(space: GizmoSpace): void {
+		// Not under a drag, which would jump to the other axes.
+		if (!this.controls.dragging) this.controls.setSpace(space);
+		this.onSelectionChange();
+	}
+
+	/** X: the other of Global and Local. */
+	toggleGizmoSpace(): void {
+		if (this.selection.size) this.setGizmoSpace(this.controls.space === 'local' ? 'world' : 'local');
+	}
+
 	/** Space: the next gizmo, Move → Rotate → Scale → Move, skipping Scale when only buildings are selected. */
 	cycleGizmoMode(): void {
 		if (!this.selection.size) return;
@@ -204,7 +234,8 @@ export class SceneObjects {
 	/** Call once per frame. */
 	update(now: number, camera: THREE.Vector3): void {
 		this.manager.update(now, camera);
-		this.controls.translationSnap = this.place.gridSnap > 0 ? this.place.gridSnap : null;
+		// In Local the steps count from where the drag started (see applyDrag): the world's grid doesn't run along those axes.
+		this.controls.translationSnap = this.place.gridSnap > 0 && this.controls.space === 'world' ? this.place.gridSnap : null;
 		this.controls.rotationSnap = this.place.angleSnap ? ANGLE_SNAP : null;
 		const showGizmo = this.active && this.selection.size > 0;
 		this.gizmoHelper.visible = showGizmo;
@@ -353,13 +384,17 @@ export class SceneObjects {
 	 * cursor — the terrain, or an object surface (a bridge, a floor) when that is nearer.
 	 */
 	placeClick(raycaster: THREE.Raycaster, terrain: { x: number; z: number; height: number } | null): void {
+		const point = this.pointUnder(raycaster, terrain);
+		if (point) this.placeAsset(point);
+	}
+
+	/** Puts the armed asset at a point, with the Placement module's rotation and scale. */
+	private placeAsset(point: THREE.Vector3): void {
 		const asset = this.place.asset;
 		if (!asset) {
 			this.onNotice('Pick a doodad or building from the browser first');
 			return;
 		}
-		const point = this.pointUnder(raycaster, terrain);
-		if (!point) return;
 		const yaw = this.place.randomYaw ? Math.random() * 360 : 0;
 		const min = Math.min(this.place.scaleMin, this.place.scaleMax);
 		const max = Math.max(this.place.scaleMin, this.place.scaleMax);
@@ -395,6 +430,12 @@ export class SceneObjects {
 	 * ground under the cursor, facing the camera.
 	 */
 	placeNpcClick(raycaster: THREE.Raycaster, terrain: { x: number; z: number; height: number } | null): void {
+		const point = this.pointUnder(raycaster, terrain);
+		if (point) this.placeNpc(point);
+	}
+
+	/** Puts the armed NPC at a point, facing the camera. */
+	private placeNpc(point: THREE.Vector3): void {
 		const asset = this.npcPlace.asset;
 		if (!asset) {
 			this.onNotice('Pick a creature or a custom NPC from the NPCs tab first');
@@ -404,8 +445,6 @@ export class SceneObjects {
 			this.onNotice('That preset is no longer in this scene');
 			return;
 		}
-		const point = this.pointUnder(raycaster, terrain);
-		if (!point) return;
 		// A custom NPC starts with its preset's default name and title (the NPC studio's fields).
 		const preset = asset.appearance.kind === 'custom' ? this.model.preset(asset.appearance.presetId) : null;
 		const npc: PlacedNpc = {
@@ -422,18 +461,44 @@ export class SceneObjects {
 		this.onPlaced();
 	}
 
+	/**
+	 * Cmd+V: puts the armed asset or NPC a few yards in front of the camera, on the floor there
+	 * (see pointAhead), where no click can reach or simply quicker than one; with nothing armed,
+	 * pastes what was copied at the same spot.
+	 */
+	placeAhead(npcTool: boolean): void {
+		const armed = npcTool ? this.npcPlace.asset : this.place.asset;
+		if (!armed && !SceneObjects.clipboard.length) return;
+		const point = pointAhead(
+			this.camera.position,
+			this.camera.getWorldDirection(new THREE.Vector3()),
+			{
+				terrain: (x, z) => (this.holeAt(x, z) ? null : this.surfaceAt(x, z)),
+				cast: (from, direction, far) => this.manager.castBuildings(from, direction, far)?.distance ?? null,
+				floor: (x, z, top) => this.floorAt(x, z, top, top - FLOOR_REACH),
+			},
+			this.place.gridSnap,
+		);
+		if (!armed) this.paste(point);
+		else if (npcTool) this.placeNpc(point);
+		else this.placeAsset(point);
+	}
+
 	/** The ground under the cursor, or an object surface when nearer, snapped to the grid. */
 	private pointUnder(raycaster: THREE.Raycaster, terrain: { x: number; z: number; height: number } | null): THREE.Vector3 | null {
 		let point: THREE.Vector3 | null = terrain ? new THREE.Vector3(terrain.x, terrain.height, terrain.z) : null;
-		const onObject = this.manager.pick(raycaster);
-		if (onObject && (!point || onObject.distance < raycaster.ray.origin.distanceTo(point))) point = onObject.point;
+		const hit = this.manager.pick(raycaster);
+		// Over a hole the terrain only counts when there is nothing to see through it.
+		const onObject = hit !== null && (!point || this.holeAt(point.x, point.z) || hit.distance < raycaster.ray.origin.distanceTo(point));
+		if (onObject) point = hit.point;
 		if (!point) return null;
 		const snap = this.place.gridSnap;
 		if (snap > 0) {
 			point.x = Math.round(point.x / snap) * snap;
 			point.z = Math.round(point.z / snap) * snap;
-			const ground = this.surfaceAt(point.x, point.z);
-			if (ground !== null && !onObject) point.y = ground;
+			// The surface is at another height where the point snapped to.
+			const ground = onObject ? this.floorAt(point.x, point.z, point.y + SNAP_STEP_HEIGHT, point.y - SNAP_STEP_HEIGHT) : this.surfaceAt(point.x, point.z);
+			if (ground !== null) point.y = ground;
 		}
 		return point;
 	}
@@ -450,22 +515,18 @@ export class SceneObjects {
 	// ---- Selecting (spec 7.8) ----
 
 	/**
-	 * A left press with the Place or NPCs tool: on an entity, selects it (selectClick); on nothing,
-	 * starts a box select, which, let go without dragging, drops the armed asset where the press
-	 * was, or, with nothing armed, clears the selection (Shift keeps it).
+	 * A left press with the Place or NPCs tool. With an asset armed it is dropped on whatever is
+	 * under the press, the terrain or a building's surface (a cave's floor), once let go without
+	 * dragging; a drag box-selects. With nothing armed, or with Shift, a press on an entity selects
+	 * it (selectClick) and one on nothing starts a box select, or clears the selection as a click.
 	 */
 	press(raycaster: THREE.Raycaster, terrain: { x: number; z: number; height: number } | null, event: MouseEvent, npcTool: boolean): void {
-		if (this.pickId(raycaster)) return this.selectClick(raycaster, event);
+		const placing = !event.shiftKey && (npcTool ? this.npcPlace.mode === 'place' && this.npcPlace.asset !== null : this.place.mode === 'place' && this.place.asset !== null);
+		if (!placing) return this.selectClick(raycaster, event);
 		// The ray as it was at the press: the shared raycaster moves on with the mouse.
 		const ray = new THREE.Raycaster(raycaster.ray.origin.clone(), raycaster.ray.direction.clone(), raycaster.near, raycaster.far);
 		ray.camera = raycaster.camera;
 		this.beginBoxSelect(event, () => {
-			const placing = npcTool ? this.npcPlace.mode === 'place' && this.npcPlace.asset !== null : this.place.mode === 'place' && this.place.asset !== null;
-			if (!placing || event.shiftKey) {
-				if (!event.shiftKey) this.clearSelection();
-				return;
-			}
-			if (!terrain) return;
 			if (npcTool) this.placeNpcClick(ray, terrain);
 			else this.placeClick(ray, terrain);
 		});
@@ -641,7 +702,8 @@ export class SceneObjects {
 		const e = (this.primary && this.entity(this.primary)) || this.selectedEntities().at(-1);
 		if (!e) return;
 		const matrix = this.entityMatrix(e);
-		matrix.decompose(this.pivot.position, this.pivot.quaternion, this.pivot.scale);
+		this.pivot.position.setFromMatrixPosition(matrix);
+		this.pivot.quaternion.copy(gizmoOrientation(matrix));
 		const scale = e.kind === 'npc' ? e.n.scale : e.o.scale;
 		this.pivot.scale.setScalar(Math.max(scale, 0.01));
 	}
@@ -667,6 +729,10 @@ export class SceneObjects {
 			const s = this.pivot.scale;
 			const value = Math.max(0.01, axis.includes('Y') ? s.y : axis.includes('Z') ? s.z : s.x);
 			s.setScalar(value);
+		} else if (this.controls.mode === 'translate' && this.controls.space === 'local' && this.place.gridSnap > 0) {
+			const start = new THREE.Vector3().setFromMatrixPosition(drag.pivot);
+			const move = snapAlong(this.pivot.position.clone().sub(start), this.pivot.quaternion, this.place.gridSnap);
+			this.pivot.position.copy(start).add(move);
 		}
 		this.pivot.updateMatrix();
 		const delta = this.pivot.matrix.clone().multiply(drag.pivot.clone().invert());
@@ -760,14 +826,20 @@ export class SceneObjects {
 		if (n) this.onNotice(`Copied ${n} ${n === 1 ? 'item' : 'items'}`);
 	}
 
-	/** Fresh copies of entities as new ones (no baseKey carries over, spec 6.5), nudged a little east. */
-	private copies(entities: Entity[]): Entity[] {
-		return entities.flatMap((e): Entity[] => {
+	/** Fresh copies of entities as new ones (no baseKey carries over, spec 6.5), moved by an offset and in groups of their own. */
+	private copies(entities: Entity[], offset: Vec3): Entity[] {
+		const moved = (p: Vec3): Vec3 => [p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]];
+		const taken = [...this.entities()].flatMap((e) => this.groupOf(e) ?? []);
+		const groups = copiedGroups(entities.map((e) => this.groupOf(e)), taken);
+		return entities.flatMap((e, i): Entity[] => {
+			const group = groups[i];
 			if (e.kind === 'npc') {
 				const n = structuredClone(e.n);
 				n.id = crypto.randomUUID();
 				delete n.locked;
-				n.position = [n.position[0] + 2, n.position[1], n.position[2] + 2];
+				if (group) n.group = group;
+				else delete n.group;
+				n.position = moved(n.position);
 				// A preset copied from another scene comes along, so the copy stays wearable.
 				if (n.appearance.kind === 'custom' && !this.model.preset(n.appearance.presetId)) return [];
 				return [{ kind: 'npc', n }];
@@ -776,13 +848,15 @@ export class SceneObjects {
 			o.id = crypto.randomUUID();
 			delete o.baseKey;
 			delete o.locked;
-			o.position = [o.position[0] + 2, o.position[1], o.position[2] + 2];
+			if (group) o.group = group;
+			else delete o.group;
+			o.position = moved(o.position);
 			return [{ kind: 'object', o }];
 		});
 	}
 
-	/** Pastes copies as new entities. */
-	paste(): void {
+	/** Pastes copies as new entities, kept as they stood to each other: their middle over the point, the lowest at its height. */
+	private paste(point: THREE.Vector3): void {
 		const entities = SceneObjects.clipboard.flatMap((s): Entity[] => {
 			const extra = s as Snapshot & { kind?: 'm2' | 'wmo'; fdid?: number };
 			if (s.npc) {
@@ -792,16 +866,23 @@ export class SceneObjects {
 			if (!extra.kind || !extra.fdid) return [];
 			return [{ kind: 'object', o: { id: s.id, kind: extra.kind, fdid: extra.fdid, position: s.position, rotation: s.rotation, scale: s.scale, doodadSet: s.doodadSet, nameSet: s.nameSet, group: s.group } }];
 		});
-		const pasted = this.copies(entities);
+		if (!entities.length) return;
+		const positions = entities.map((e) => this.entityPosition(e));
+		const span = (axis: 0 | 2) => {
+			const values = positions.map((p) => p[axis]);
+			return (Math.min(...values) + Math.max(...values)) / 2;
+		};
+		const pasted = this.copies(entities, [point.x - span(0), point.y - Math.min(...positions.map((p) => p[1])), point.z - span(2)]);
 		if (!pasted.length) return;
 		this.commandAdd(pasted, `Paste ${pasted.length} ${pasted.length === 1 ? 'item' : 'items'}`);
 	}
 
-	/** Ctrl+D: copies of the selection, selected, in one command. */
+	/** Cmd+D: copies of the selection exactly where it stands, selected, in one command. */
 	duplicateSelection(): void {
-		const copies = this.copies(this.selectedEntities());
+		const copies = this.copies(this.selectedEntities(), [0, 0, 0]);
 		if (!copies.length) return;
 		this.commandAdd(copies, `Duplicate ${copies.length} ${copies.length === 1 ? 'item' : 'items'}`);
+		this.onDuplicated(copies);
 	}
 
 	/** Sets each unlocked selected entity down on the terrain under it (spec 7.8). */

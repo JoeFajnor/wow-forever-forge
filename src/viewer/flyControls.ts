@@ -78,7 +78,8 @@ export class FlyControls {
 			this.zoomVelocity += -Math.sign(e.deltaY) * 2.5;
 		}, { passive: false });
 		window.addEventListener('keydown', (e) => {
-			if (isTyping(e) || !this.enabled) return;
+			// Cmd+C, Cmd+D and the like are commands, not flying.
+			if (isTyping(e) || !this.enabled || e.metaKey || e.ctrlKey) return;
 			this.keys.add(e.code);
 			if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'KeyC'].includes(e.code)) {
 				this.flight = null;
@@ -87,7 +88,11 @@ export class FlyControls {
 			}
 			if (e.code === 'Escape') this.endRide(false);
 		});
-		window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+		window.addEventListener('keyup', (e) => {
+			this.keys.delete(e.code);
+			// A Mac sends no keyup for keys let go while Cmd is down, which would fly on by themselves.
+			if (e.key === 'Meta') this.keys.clear();
+		});
 		window.addEventListener('blur', () => this.keys.clear());
 	}
 

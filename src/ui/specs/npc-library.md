@@ -85,6 +85,9 @@ window's bottom centre: "Click in the scene to place selected NPC." After placin
 is gone. Clicking the armed tile again disarms it. **Decided:** the toast stays four seconds
 or until clicked, as the Object browser's, since an armed NPC stays armed for repeated placing.
 
+**Revised (2026-12-16):** the toast reads "Click in the scene or press Cmd + V to place the
+selected NPC." (bottom-controls.md §4.2).
+
 ### 2.4 Empty states (NPC Asset Grid `No local results`, `No favorites`)
 
 A centred column under the tools: the `alert` icon (24px), a muted line, and for Local an
