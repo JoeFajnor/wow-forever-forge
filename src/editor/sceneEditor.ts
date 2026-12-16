@@ -376,6 +376,8 @@ export class SceneEditor {
 			this.renderer.capabilities.getMaxAnisotropy(),
 			this.prepare,
 			(x, z) => this.model.surfaceAt(x, z),
+			(x, z) => this.model.surfaceAt(x, z) !== null && this.model.heightAt(x, z) === null,
+			(x, z, top, bottom) => this.walker.floorAt(x, z, top, bottom)?.y ?? null,
 		);
 		this.objects.onNotice = (text) => this.onNotice(text);
 		this.character = new Character(storage, supportsCompressedTextures(this.renderer), this.renderer.capabilities.getMaxAnisotropy(), this.prepare);

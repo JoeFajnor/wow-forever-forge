@@ -184,6 +184,8 @@ Shortcuts 1–7 are the mode controller's; they are off while playing or while t
    Brush / Flood fill radio.
 2. **Place / Select mode is gone** for Objects and NPCs: an armed asset places on click,
    otherwise clicks select; clicking the armed tile again disarms, as the browsers already do.
+   *Revised 2026-12-16:* an armed asset is placed on whatever is under the click, buildings
+   included, so a cave's floor takes it; Shift + click still selects while one is armed.
 3. **Raise/lower is one option**: Shift raises, Cmd lowers (the editor already worked that way).
 4. **Units**: Size sliders show yards, not the file's placeholder %; Strength, Opacity and
    Clutter density show %.

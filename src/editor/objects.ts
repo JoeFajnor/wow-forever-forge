@@ -43,6 +43,8 @@ const DEG = 180 / Math.PI;
 const ANGLE_SNAP = 15 * RAD;
 /** Pixels a press may move and still count as a click, not a box drag. */
 const DRAG_THRESHOLD = 4;
+/** How far (yards) up or down a floor may be from the clicked point once grid snap has moved it. */
+const SNAP_STEP_HEIGHT = 1.5;
 const SELECTION_COLOR = 0xffc24b;
 const NPC_SELECTION_COLOR = 0x7fd4ff;
 
@@ -147,6 +149,10 @@ export class SceneObjects {
 		prepare: (object: THREE.Object3D, shadowPass?: boolean) => Promise<void>,
 		/** The terrain surface, for placing and dropping to ground. */
 		private readonly surfaceAt: (x: number, z: number) => number | null,
+		/** Whether the terrain has a hole at a point: a cave mouth, where a click goes through to what's below. */
+		private readonly holeAt: (x: number, z: number) => boolean,
+		/** The highest floor (terrain, building or solid doodad) over a point between two heights. */
+		private readonly floorAt: (x: number, z: number, top: number, bottom: number) => number | null,
 	) {
 		this.manager = new ObjectManager(storage, compressed, anisotropy, prepare);
 		this.npcs = new SceneNpcs(this.manager, model, storage);
@@ -425,15 +431,18 @@ export class SceneObjects {
 	/** The ground under the cursor, or an object surface when nearer, snapped to the grid. */
 	private pointUnder(raycaster: THREE.Raycaster, terrain: { x: number; z: number; height: number } | null): THREE.Vector3 | null {
 		let point: THREE.Vector3 | null = terrain ? new THREE.Vector3(terrain.x, terrain.height, terrain.z) : null;
-		const onObject = this.manager.pick(raycaster);
-		if (onObject && (!point || onObject.distance < raycaster.ray.origin.distanceTo(point))) point = onObject.point;
+		const hit = this.manager.pick(raycaster);
+		// Over a hole the terrain only counts when there is nothing to see through it.
+		const onObject = hit !== null && (!point || this.holeAt(point.x, point.z) || hit.distance < raycaster.ray.origin.distanceTo(point));
+		if (onObject) point = hit.point;
 		if (!point) return null;
 		const snap = this.place.gridSnap;
 		if (snap > 0) {
 			point.x = Math.round(point.x / snap) * snap;
 			point.z = Math.round(point.z / snap) * snap;
-			const ground = this.surfaceAt(point.x, point.z);
-			if (ground !== null && !onObject) point.y = ground;
+			// The surface is at another height where the point snapped to.
+			const ground = onObject ? this.floorAt(point.x, point.z, point.y + SNAP_STEP_HEIGHT, point.y - SNAP_STEP_HEIGHT) : this.surfaceAt(point.x, point.z);
+			if (ground !== null) point.y = ground;
 		}
 		return point;
 	}
@@ -450,22 +459,18 @@ export class SceneObjects {
 	// ---- Selecting (spec 7.8) ----
 
 	/**
-	 * A left press with the Place or NPCs tool: on an entity, selects it (selectClick); on nothing,
-	 * starts a box select, which, let go without dragging, drops the armed asset where the press
-	 * was, or, with nothing armed, clears the selection (Shift keeps it).
+	 * A left press with the Place or NPCs tool. With an asset armed it is dropped on whatever is
+	 * under the press, the terrain or a building's surface (a cave's floor), once let go without
+	 * dragging; a drag box-selects. With nothing armed, or with Shift, a press on an entity selects
+	 * it (selectClick) and one on nothing starts a box select, or clears the selection as a click.
 	 */
 	press(raycaster: THREE.Raycaster, terrain: { x: number; z: number; height: number } | null, event: MouseEvent, npcTool: boolean): void {
-		if (this.pickId(raycaster)) return this.selectClick(raycaster, event);
+		const placing = !event.shiftKey && (npcTool ? this.npcPlace.mode === 'place' && this.npcPlace.asset !== null : this.place.mode === 'place' && this.place.asset !== null);
+		if (!placing) return this.selectClick(raycaster, event);
 		// The ray as it was at the press: the shared raycaster moves on with the mouse.
 		const ray = new THREE.Raycaster(raycaster.ray.origin.clone(), raycaster.ray.direction.clone(), raycaster.near, raycaster.far);
 		ray.camera = raycaster.camera;
 		this.beginBoxSelect(event, () => {
-			const placing = npcTool ? this.npcPlace.mode === 'place' && this.npcPlace.asset !== null : this.place.mode === 'place' && this.place.asset !== null;
-			if (!placing || event.shiftKey) {
-				if (!event.shiftKey) this.clearSelection();
-				return;
-			}
-			if (!terrain) return;
 			if (npcTool) this.placeNpcClick(ray, terrain);
 			else this.placeClick(ray, terrain);
 		});
