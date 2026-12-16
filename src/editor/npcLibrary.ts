@@ -22,6 +22,7 @@ import {
 	type MenuItem,
 	type SliderHandle,
 } from '../ui';
+import { modKey } from './hotkeyFormat';
 import { listfile, listfileDate, refreshListfile } from './listfile';
 import { ModelThumbs } from './modelThumbs';
 import { creatureDisplays, type NpcAsset } from './npcs';
@@ -208,7 +209,7 @@ export class NpcLibrary {
 		this.refresh = iconButton({ icon: 'reset', label: 'Fetch the listfile afresh', variant: 'ghost', size: 'xs', onClick: () => void this.loadCreatures(true) });
 		const footer = el('div', { class: 'asset-browser-footer' }, this.count, this.refresh, this.pickedLine);
 		// The selection toast the design draws at the window's bottom (Toast, "Show selection toast?").
-		this.toast = el('div', { class: 'ds-toast asset-browser-toast', role: 'status', hidden: true }, el('p', { class: 'ds-toast-message' }, 'Click in the scene to place selected NPC.'));
+		this.toast = el('div', { class: 'ds-toast asset-browser-toast', role: 'status', hidden: true }, el('p', { class: 'ds-toast-message' }, ''));
 		this.toast.addEventListener('click', () => this.hideToast());
 		this.browse = el('div', { class: 'asset-browser-main', hidden: true }, head, tools, el('div', { class: 'asset-browser-grid-wrap' }, this.grid, this.empty, this.toast), footer);
 		this.window.body.append(this.main, this.browse, this.importInput);
@@ -550,6 +551,7 @@ export class NpcLibrary {
 	}
 
 	private showToast(): void {
+		this.toast.querySelector('.ds-toast-message')!.textContent = `Click in the scene or press ${modKey()} + V to place the selected NPC.`;
 		this.toast.hidden = false;
 		if (this.toastTimer) clearTimeout(this.toastTimer);
 		this.toastTimer = setTimeout(() => this.hideToast(), TOAST_MS);

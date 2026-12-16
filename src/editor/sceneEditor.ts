@@ -1711,12 +1711,14 @@ export class SceneEditor {
 			this.redo();
 			return;
 		}
-		// The Place and NPCs tools' editing keys (spec 8): copy/paste/duplicate, gizmo modes, delete.
+		// The Place and NPCs tools' editing keys (spec 8): copy, place or paste in front of the camera, duplicate, gizmo modes, delete.
 		if (this.objectTool && !this.walker.active && !this.controls.locked) {
 			if (e.ctrlKey || e.metaKey) {
 				if (e.code === 'KeyC') this.objects.copySelection();
-				else if (e.code === 'KeyV') this.objects.paste();
-				else if (e.code === 'KeyD') this.objects.duplicateSelection();
+				else if (e.code === 'KeyV') {
+					// Held down, it would stack copies on one spot.
+					if (!e.repeat) this.objects.placeAhead(this.tool === 'npcs');
+				} else if (e.code === 'KeyD') this.objects.duplicateSelection();
 				else return;
 				e.preventDefault();
 				return;

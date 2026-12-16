@@ -16,7 +16,7 @@ import { animationName } from '../formats/animationNames';
 import { POSE_LABELS, poseSequences } from '../scene/npcPoses';
 import { SideControls, dockModule, dockNote, dockRow, dockSelectionName, setModuleEmpty, type DockModule } from './sideControls';
 import type { SceneControls } from './sceneControls';
-import { MOD_PLACEHOLDER, onHotkeyFormatChange, resolveKeys } from './hotkeyFormat';
+import { MOD_PLACEHOLDER, modKey, onHotkeyFormatChange, resolveKeys } from './hotkeyFormat';
 import {
 	attachTooltip,
 	button,
@@ -92,6 +92,8 @@ const OBJECT_KEYS: HotkeyRow[] = [
 	{ label: 'Add to selection', keys: ['Shift'], tail: 'click' },
 	{ label: 'Box select', keys: [], tail: 'drag' },
 	{ label: 'Drop to ground', keys: ['Shift', 'Space'] },
+	{ label: 'Place or paste here', keys: [MOD, 'V'] },
+	{ label: 'Copy', keys: [MOD, 'C'] },
 	{ label: 'Duplicate', keys: [MOD, 'D'] },
 	{ label: 'Delete', keys: ['Del'] },
 ];
@@ -1124,7 +1126,7 @@ export class EditorPanels {
 				look.textContent = this.npcLibrary?.describe(npc.appearance) ?? (npc.appearance.kind === 'creature' ? `Creature display ${npc.appearance.displayId}` : 'Custom NPC');
 			}
 			common.sync(npcs.map((n): Entity => ({ kind: 'npc', n })));
-			picked.textContent = settings.asset ? `Placing ${settings.asset.label}: click the ground to place it facing you.` : 'Nothing picked yet: pick an NPC in the NPC library.';
+			picked.textContent = settings.asset ? `Placing ${settings.asset.label}: click in the scene or press ${modKey()} + V to place it facing you.` : 'Nothing picked yet: pick an NPC in the NPC library.';
 			const player = editor.model.meta.player;
 			playing.textContent = `Playing as ${player ? (this.npcLibrary?.describe(player) ?? (player.kind === 'creature' ? `creature display ${player.displayId}` : 'a custom NPC')) : 'the default avatar (a human)'}`;
 			setDisabled(playAs, !settings.asset);

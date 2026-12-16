@@ -33,6 +33,10 @@ the thin scrollbar. No sampled section.
 | 2.3.1 | browser asset place | after placing, the toast is gone |
 | 2.4 / 2.4.1 | browser expanded, minimized | the window's collapse button |
 
+**Revised (2026-12-16):** the toast reads "Click in the scene or press Cmd + V to place the
+selected object." (Ctrl in the Windows hotkey format), since Cmd + V puts the picked object in
+front of the camera (bottom-controls.md §4.2).
+
 **Decided (2026-10-30):** the toast shows for four seconds after a pick (or until clicked)
 rather than until the object is placed, because an armed asset stays armed for repeated
 placing, as the editor already works. Clicking the armed tile again disarms it, as in the

@@ -8,6 +8,7 @@ import type { AsyncStorageApi } from '../worker/protocol';
 import type { CommandStack } from './commands';
 import type { PlaceAsset } from './modelBrowser';
 import { SceneNpcs, type NpcAsset } from './npcs';
+import { pointAhead } from './placeAhead';
 import { matrixToPlacement, objectMatrix, uprightRotation } from './placement';
 
 /** The Place tool's settings (spec 7.8), edited by the properties panel. */
@@ -45,6 +46,8 @@ const ANGLE_SNAP = 15 * RAD;
 const DRAG_THRESHOLD = 4;
 /** How far (yards) up or down a floor may be from the clicked point once grid snap has moved it. */
 const SNAP_STEP_HEIGHT = 1.5;
+/** How far (yards) below the camera Cmd+V looks for a floor. */
+const FLOOR_REACH = 5000;
 const SELECTION_COLOR = 0xffc24b;
 const NPC_SELECTION_COLOR = 0x7fd4ff;
 
@@ -359,13 +362,17 @@ export class SceneObjects {
 	 * cursor — the terrain, or an object surface (a bridge, a floor) when that is nearer.
 	 */
 	placeClick(raycaster: THREE.Raycaster, terrain: { x: number; z: number; height: number } | null): void {
+		const point = this.pointUnder(raycaster, terrain);
+		if (point) this.placeAsset(point);
+	}
+
+	/** Puts the armed asset at a point, with the Placement module's rotation and scale. */
+	private placeAsset(point: THREE.Vector3): void {
 		const asset = this.place.asset;
 		if (!asset) {
 			this.onNotice('Pick a doodad or building from the browser first');
 			return;
 		}
-		const point = this.pointUnder(raycaster, terrain);
-		if (!point) return;
 		const yaw = this.place.randomYaw ? Math.random() * 360 : 0;
 		const min = Math.min(this.place.scaleMin, this.place.scaleMax);
 		const max = Math.max(this.place.scaleMin, this.place.scaleMax);
@@ -401,6 +408,12 @@ export class SceneObjects {
 	 * ground under the cursor, facing the camera.
 	 */
 	placeNpcClick(raycaster: THREE.Raycaster, terrain: { x: number; z: number; height: number } | null): void {
+		const point = this.pointUnder(raycaster, terrain);
+		if (point) this.placeNpc(point);
+	}
+
+	/** Puts the armed NPC at a point, facing the camera. */
+	private placeNpc(point: THREE.Vector3): void {
 		const asset = this.npcPlace.asset;
 		if (!asset) {
 			this.onNotice('Pick a creature or a custom NPC from the NPCs tab first');
@@ -410,8 +423,6 @@ export class SceneObjects {
 			this.onNotice('That preset is no longer in this scene');
 			return;
 		}
-		const point = this.pointUnder(raycaster, terrain);
-		if (!point) return;
 		// A custom NPC starts with its preset's default name and title (the NPC studio's fields).
 		const preset = asset.appearance.kind === 'custom' ? this.model.preset(asset.appearance.presetId) : null;
 		const npc: PlacedNpc = {
@@ -426,6 +437,29 @@ export class SceneObjects {
 		};
 		this.commandAdd([{ kind: 'npc', n: npc }], `Place ${asset.label}`);
 		this.onPlaced();
+	}
+
+	/**
+	 * Cmd+V: puts the armed asset or NPC a few yards in front of the camera, on the floor there
+	 * (see pointAhead), where no click can reach or simply quicker than one; with nothing armed,
+	 * pastes what was copied at the same spot.
+	 */
+	placeAhead(npcTool: boolean): void {
+		const armed = npcTool ? this.npcPlace.asset : this.place.asset;
+		if (!armed && !SceneObjects.clipboard.length) return;
+		const point = pointAhead(
+			this.camera.position,
+			this.camera.getWorldDirection(new THREE.Vector3()),
+			{
+				terrain: (x, z) => (this.holeAt(x, z) ? null : this.surfaceAt(x, z)),
+				cast: (from, direction, far) => this.manager.castBuildings(from, direction, far)?.distance ?? null,
+				floor: (x, z, top) => this.floorAt(x, z, top, top - FLOOR_REACH),
+			},
+			this.place.gridSnap,
+		);
+		if (!armed) this.paste(point);
+		else if (npcTool) this.placeNpc(point);
+		else this.placeAsset(point);
 	}
 
 	/** The ground under the cursor, or an object surface when nearer, snapped to the grid. */
@@ -765,14 +799,15 @@ export class SceneObjects {
 		if (n) this.onNotice(`Copied ${n} ${n === 1 ? 'item' : 'items'}`);
 	}
 
-	/** Fresh copies of entities as new ones (no baseKey carries over, spec 6.5), nudged a little east. */
-	private copies(entities: Entity[]): Entity[] {
+	/** Fresh copies of entities as new ones (no baseKey carries over, spec 6.5), moved by an offset. */
+	private copies(entities: Entity[], offset: Vec3): Entity[] {
+		const moved = (p: Vec3): Vec3 => [p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]];
 		return entities.flatMap((e): Entity[] => {
 			if (e.kind === 'npc') {
 				const n = structuredClone(e.n);
 				n.id = crypto.randomUUID();
 				delete n.locked;
-				n.position = [n.position[0] + 2, n.position[1], n.position[2] + 2];
+				n.position = moved(n.position);
 				// A preset copied from another scene comes along, so the copy stays wearable.
 				if (n.appearance.kind === 'custom' && !this.model.preset(n.appearance.presetId)) return [];
 				return [{ kind: 'npc', n }];
@@ -781,13 +816,13 @@ export class SceneObjects {
 			o.id = crypto.randomUUID();
 			delete o.baseKey;
 			delete o.locked;
-			o.position = [o.position[0] + 2, o.position[1], o.position[2] + 2];
+			o.position = moved(o.position);
 			return [{ kind: 'object', o }];
 		});
 	}
 
-	/** Pastes copies as new entities. */
-	paste(): void {
+	/** Pastes copies as new entities, kept as they stood to each other: their middle over the point, the lowest at its height. */
+	private paste(point: THREE.Vector3): void {
 		const entities = SceneObjects.clipboard.flatMap((s): Entity[] => {
 			const extra = s as Snapshot & { kind?: 'm2' | 'wmo'; fdid?: number };
 			if (s.npc) {
@@ -797,14 +832,20 @@ export class SceneObjects {
 			if (!extra.kind || !extra.fdid) return [];
 			return [{ kind: 'object', o: { id: s.id, kind: extra.kind, fdid: extra.fdid, position: s.position, rotation: s.rotation, scale: s.scale, doodadSet: s.doodadSet, nameSet: s.nameSet, group: s.group } }];
 		});
-		const pasted = this.copies(entities);
+		if (!entities.length) return;
+		const positions = entities.map((e) => this.entityPosition(e));
+		const span = (axis: 0 | 2) => {
+			const values = positions.map((p) => p[axis]);
+			return (Math.min(...values) + Math.max(...values)) / 2;
+		};
+		const pasted = this.copies(entities, [point.x - span(0), point.y - Math.min(...positions.map((p) => p[1])), point.z - span(2)]);
 		if (!pasted.length) return;
 		this.commandAdd(pasted, `Paste ${pasted.length} ${pasted.length === 1 ? 'item' : 'items'}`);
 	}
 
 	/** Ctrl+D: copies of the selection, selected, in one command. */
 	duplicateSelection(): void {
-		const copies = this.copies(this.selectedEntities());
+		const copies = this.copies(this.selectedEntities(), [2, 0, 2]);
 		if (!copies.length) return;
 		this.commandAdd(copies, `Duplicate ${copies.length} ${copies.length === 1 ? 'item' : 'items'}`);
 	}

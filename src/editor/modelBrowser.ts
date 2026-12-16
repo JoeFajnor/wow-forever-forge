@@ -17,6 +17,7 @@ import {
 	type FloatingWindowHandle,
 	type SliderHandle,
 } from '../ui';
+import { modKey } from './hotkeyFormat';
 import { listfile, listfileDate, refreshListfile, type ListfileEntry } from './listfile';
 import { ModelThumbs } from './modelThumbs';
 import { browserWindowRect } from './windowDefaults';
@@ -124,7 +125,7 @@ export class ModelBrowser {
 		this.refresh = iconButton({ icon: 'reset', label: 'Fetch the listfile afresh', variant: 'ghost', size: 'xs', onClick: () => void this.loadEntries(this.tab, true) });
 		const footer = el('div', { class: 'asset-browser-footer' }, this.count, this.refresh, this.picked);
 		// The selection toast the design draws at the window's bottom (Toast, "Show selection toast?").
-		this.toast = el('div', { class: 'ds-toast asset-browser-toast', role: 'status', hidden: true }, el('p', { class: 'ds-toast-message' }, 'Click in the scene to place the selected object.'));
+		this.toast = el('div', { class: 'ds-toast asset-browser-toast', role: 'status', hidden: true }, el('p', { class: 'ds-toast-message' }, ''));
 		this.toast.addEventListener('click', () => this.hideToast());
 		this.window.body.append(el('div', { class: 'asset-browser-main' }, tabs.root, tools, el('div', { class: 'asset-browser-grid-wrap' }, this.grid, this.toast), footer));
 
@@ -281,6 +282,7 @@ export class ModelBrowser {
 	}
 
 	private showToast(): void {
+		this.toast.querySelector('.ds-toast-message')!.textContent = `Click in the scene or press ${modKey()} + V to place the selected object.`;
 		this.toast.hidden = false;
 		if (this.toastTimer) clearTimeout(this.toastTimer);
 		this.toastTimer = setTimeout(() => this.hideToast(), TOAST_MS);

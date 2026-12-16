@@ -205,6 +205,15 @@ through Move, Rotate and Scale on a selection (W / E / R still jump to one), and
 moved to **Shift + Space** (Cmd + Space is Spotlight on a Mac). Looking around went back to
 holding the right button, so a plain left drag on nothing box-selects without Shift.
 
+### 4.2 Cmd + V places in front of the camera (**Decided** 2026-12-16)
+
+With an object or NPC picked in its browser, **Cmd + V** puts it about 5 yards along the view,
+short of any wall, on the floor there (a cave's or building's as well as the terrain), or level
+with the camera where there is no floor. With nothing picked it pastes what Cmd + C copied at
+the same spot, the copies keeping their arrangement; it used to paste 2 yards from the
+originals. Built in `src/editor/placeAhead.ts`. The hotkey lists gained "Place or paste here"
+and "Copy".
+
 ---
 
 ## 5. Questions put to design, and the answers
