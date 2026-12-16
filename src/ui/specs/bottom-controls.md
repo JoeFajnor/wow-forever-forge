@@ -150,7 +150,7 @@ Description "Cut a hole in terrain to allow passage into structures like cave ne
 | Module | Contents |
 |---|---|
 | Hotkeys | plain list of the editor's real bindings (§4.1) |
-| Transform | X, Y, Z number fields in a row; Rotation (degrees: an object's yaw, an NPC's facing); Scale, disabled with the note "Buildings can't be scaled." when only buildings are selected. Values apply to every selected entity; where they differ the field shows the placeholder **Mixed** (the "Multiple selections made" flow). Empty state when nothing is selected. |
+| Transform | **Global / Local** segmented control (§4.3); X, Y, Z number fields in a row; Rotation (degrees: an object's yaw, an NPC's facing); Scale, disabled with the note "Buildings can't be scaled." when only buildings are selected. Values apply to every selected entity; where they differ the field shows the placeholder **Mixed** (the "Multiple selections made" flow). Empty state when nothing is selected. |
 | Attributes (Objects) | select **Doodad set** ("Asset style" in the file) for a single selected building, disabled otherwise; **Proposed**: Name set stepper (buildings), Locked switch, Group field, the selection count, Revert to base and Restore deleted buttons where they apply |
 | Attributes (NPCs) | Name, Title fields; Pose and Idle animation selects (Mixed/Varies when the selection differs); **Proposed**: Change appearance to the picked one, the look's name, Locked, Group, count |
 | Placement (Objects, **Proposed**) | switches Align to slope, Random facing, 15° angle snap; Scale range steppers; Grid snap select |
@@ -213,6 +213,19 @@ with the camera where there is no floor. With nothing picked it pastes what Cmd 
 the same spot, the copies keeping their arrangement; it used to paste 2 yards from the
 originals. Built in `src/editor/placeAhead.ts`. The hotkey lists gained "Place or paste here"
 and "Copy".
+
+### 4.3 Global and Local gizmo axes (**Decided** 2026-12-16, not drawn in Figma)
+
+A text segmented control at the top of the Transform module, **Global** (default) and **Local**,
+with **X** as its key on a selection. It sets whose axes the move and rotate gizmos follow: the
+world's, or those of the last selected object or NPC. The number fields stay global in both.
+
+- An upright object's Y arrow points up in both: the model files are z-up, so the gizmo turns
+  their axes to match (`gizmoOrientation()` in `src/editor/placement.ts`).
+- Several things selected move and turn as one, along the last selected one's axes.
+- Grid snap steps along the local axes from where the drag started, not on the world's grid.
+- Scale is uniform, so it is the same in both. NPCs only turn about the vertical, so their
+  rotation is too.
 
 ---
 

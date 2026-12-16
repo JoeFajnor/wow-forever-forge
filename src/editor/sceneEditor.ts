@@ -1733,6 +1733,7 @@ export class SceneEditor {
 			if (e.code === 'KeyW') return this.objects.setGizmoMode('translate');
 			if (e.code === 'KeyE') return this.objects.setGizmoMode('rotate');
 			if (e.code === 'KeyR') return this.objects.setGizmoMode('scale');
+			if (e.code === 'KeyX' && !e.repeat) return this.objects.toggleGizmoSpace();
 			if (e.code === 'Delete' || e.code === 'Backspace') return this.objects.deleteSelection();
 			if (e.code === 'Escape') return this.objects.clearSelection();
 		}

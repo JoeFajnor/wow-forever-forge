@@ -9,7 +9,7 @@ import type { CommandStack } from './commands';
 import type { PlaceAsset } from './modelBrowser';
 import { SceneNpcs, type NpcAsset } from './npcs';
 import { pointAhead } from './placeAhead';
-import { matrixToPlacement, objectMatrix, uprightRotation } from './placement';
+import { gizmoOrientation, matrixToPlacement, objectMatrix, snapAlong, uprightRotation } from './placement';
 
 /** The Place tool's settings (spec 7.8), edited by the properties panel. */
 export interface PlaceSettings {
@@ -37,6 +37,8 @@ export interface NpcPlaceSettings {
 }
 
 export type GizmoMode = 'translate' | 'rotate' | 'scale';
+/** Whose axes the move and rotate gizmos follow: the world's, or the last selected entity's own. */
+export type GizmoSpace = 'world' | 'local';
 
 const RAD = Math.PI / 180;
 const DEG = 180 / Math.PI;
@@ -200,6 +202,22 @@ export class SceneObjects {
 		this.onSelectionChange();
 	}
 
+	get gizmoSpace(): GizmoSpace {
+		return this.controls.space;
+	}
+
+	/** Global or Local axes for the move and rotate gizmos (scale is uniform, the same in both). */
+	setGizmoSpace(space: GizmoSpace): void {
+		// Not under a drag, which would jump to the other axes.
+		if (!this.controls.dragging) this.controls.setSpace(space);
+		this.onSelectionChange();
+	}
+
+	/** X: the other of Global and Local. */
+	toggleGizmoSpace(): void {
+		if (this.selection.size) this.setGizmoSpace(this.controls.space === 'local' ? 'world' : 'local');
+	}
+
 	/** Space: the next gizmo, Move → Rotate → Scale → Move, skipping Scale when only buildings are selected. */
 	cycleGizmoMode(): void {
 		if (!this.selection.size) return;
@@ -213,7 +231,8 @@ export class SceneObjects {
 	/** Call once per frame. */
 	update(now: number, camera: THREE.Vector3): void {
 		this.manager.update(now, camera);
-		this.controls.translationSnap = this.place.gridSnap > 0 ? this.place.gridSnap : null;
+		// In Local the steps count from where the drag started (see applyDrag): the world's grid doesn't run along those axes.
+		this.controls.translationSnap = this.place.gridSnap > 0 && this.controls.space === 'world' ? this.place.gridSnap : null;
 		this.controls.rotationSnap = this.place.angleSnap ? ANGLE_SNAP : null;
 		const showGizmo = this.active && this.selection.size > 0;
 		this.gizmoHelper.visible = showGizmo;
@@ -680,7 +699,8 @@ export class SceneObjects {
 		const e = (this.primary && this.entity(this.primary)) || this.selectedEntities().at(-1);
 		if (!e) return;
 		const matrix = this.entityMatrix(e);
-		matrix.decompose(this.pivot.position, this.pivot.quaternion, this.pivot.scale);
+		this.pivot.position.setFromMatrixPosition(matrix);
+		this.pivot.quaternion.copy(gizmoOrientation(matrix));
 		const scale = e.kind === 'npc' ? e.n.scale : e.o.scale;
 		this.pivot.scale.setScalar(Math.max(scale, 0.01));
 	}
@@ -706,6 +726,10 @@ export class SceneObjects {
 			const s = this.pivot.scale;
 			const value = Math.max(0.01, axis.includes('Y') ? s.y : axis.includes('Z') ? s.z : s.x);
 			s.setScalar(value);
+		} else if (this.controls.mode === 'translate' && this.controls.space === 'local' && this.place.gridSnap > 0) {
+			const start = new THREE.Vector3().setFromMatrixPosition(drag.pivot);
+			const move = snapAlong(this.pivot.position.clone().sub(start), this.pivot.quaternion, this.place.gridSnap);
+			this.pivot.position.copy(start).add(move);
 		}
 		this.pivot.updateMatrix();
 		const delta = this.pivot.matrix.clone().multiply(drag.pivot.clone().invert());

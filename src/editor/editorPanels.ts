@@ -3,7 +3,7 @@ import type { PaintMode } from './paint';
 import type { RevertChannel } from './revert';
 import type { SceneEditor, Tool } from './sceneEditor';
 import type { Falloff, SculptMode } from './sculpt';
-import type { Entity } from './objects';
+import type { Entity, GizmoSpace } from './objects';
 import { ModelBrowser } from './modelBrowser';
 import { ObjectNames } from './objectNames';
 import { TextureBrowser } from './textureBrowser';
@@ -31,6 +31,7 @@ import {
 	toggleSwitch,
 	radioGroup,
 	type RadioGroupHandle,
+	segmentedControl,
 	select,
 	type SelectHandle,
 	type SelectOption,
@@ -40,6 +41,7 @@ import {
 	setDisabled,
 	setHotkeyRows,
 	setRadioValue,
+	setSegmentedValue,
 	setSelectOptions,
 	setSelectValue,
 	setSliderValue,
@@ -89,6 +91,7 @@ const OBJECT_KEYS: HotkeyRow[] = [
 	{ label: 'Move gizmo', keys: ['W'] },
 	{ label: 'Rotate gizmo', keys: ['E'] },
 	{ label: 'Scale gizmo', keys: ['R'] },
+	{ label: 'Global / local', keys: ['X'] },
 	{ label: 'Add to selection', keys: ['Shift'], tail: 'click' },
 	{ label: 'Box select', keys: [], tail: 'drag' },
 	{ label: 'Drop to ground', keys: ['Shift', 'Space'] },
@@ -869,11 +872,21 @@ export class EditorPanels {
 	}
 
 	/**
-	 * The Transform module: position, rotation (an object's yaw, an NPC's facing) and scale of
+	 * The Transform module: whose axes the gizmo follows (the fields stay global), position, rotation (an object's yaw, an NPC's facing) and scale of
 	 * everything selected, "Mixed" where they differ, dimmed with a note while nothing is.
 	 */
-	private buildTransform(): { module: DockModule; sync(entities: Entity[]): void } {
+	private buildTransform(name: string): { module: DockModule; sync(entities: Entity[]): void } {
 		const objects = this.editor.objects;
+		const space = segmentedControl({
+			name: `${name}-gizmo-space`,
+			label: 'Gizmo axes',
+			options: [
+				{ value: 'world', label: 'Global', title: "Move and rotate along the world's axes (X)" },
+				{ value: 'local', label: 'Local', title: "Move and rotate along the selection's own axes (X)" },
+			],
+			value: objects.gizmoSpace,
+			onChange: (value) => objects.setGizmoSpace(value as GizmoSpace),
+		});
 		const axis = (name: string, index: number) =>
 			this.transformField(name, undefined, (v) => objects.editSelection(`Move along ${name}`, (after) => (after.position[index] = v)));
 		const x = axis('X', 0);
@@ -890,7 +903,7 @@ export class EditorPanels {
 		const module = dockModule({
 			title: 'Transform',
 			emptyText: 'Make a selection to edit transform properties.',
-			children: [dockRow(x.root, y.root, z.root), rotation.root, scale.root, note],
+			children: [space.root, dockRow(x.root, y.root, z.root), rotation.root, scale.root, note],
 		});
 		const fields = [x, y, z, rotation, scale];
 
@@ -903,6 +916,7 @@ export class EditorPanels {
 		};
 		const sync = (entities: Entity[]) => {
 			setModuleEmpty(module, entities.length === 0);
+			setSegmentedValue(space.root, objects.gizmoSpace);
 			if (!entities.length) {
 				for (const field of fields) {
 					field.input.value = '';
@@ -966,7 +980,7 @@ export class EditorPanels {
 		const objects = this.editor.objects;
 		const place = objects.place;
 		const keysModule = dockModule({ title: 'Hotkeys', children: [this.keys({ rows: OBJECT_KEYS }).root] });
-		const transform = this.buildTransform();
+		const transform = this.buildTransform('objects');
 
 		// Attributes: a building's doodad and name sets (spec 7.8), then the common rows.
 		const doodadSet = select({
@@ -1063,7 +1077,7 @@ export class EditorPanels {
 		const objects = editor.objects;
 		const settings = objects.npcPlace;
 		const keysModule = dockModule({ title: 'Hotkeys', children: [this.keys({ rows: OBJECT_KEYS }).root] });
-		const transform = this.buildTransform();
+		const transform = this.buildTransform('npcs');
 
 		// Attributes (spec 7.9.1): name, title, pose, idle, the look, then the common rows. (Changing
 		// the look to the library's pick comes back with a place of its own in a later phase.)

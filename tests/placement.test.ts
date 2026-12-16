@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import * as THREE from 'three';
-import { matrixToPlacement, objectMatrix, uprightRotation } from '../src/editor/placement';
+import { gizmoOrientation, matrixToPlacement, objectMatrix, snapAlong, uprightRotation } from '../src/editor/placement';
 
 /** Compares matrices element-wise: equivalent Euler angles must land on the same transform. */
 function nearMatrix(a: THREE.Matrix4, b: THREE.Matrix4): void {
@@ -47,4 +47,25 @@ test('a gizmo-dragged matrix decomposes to a placement that rebuilds it', () => 
 	const matrix = new THREE.Matrix4().compose(new THREE.Vector3(-50, 12, 900), quaternion, new THREE.Vector3(1.5, 1.5, 1.5));
 	const placement = matrixToPlacement(matrix);
 	nearMatrix(objectMatrix(placement), matrix);
+});
+
+test("the gizmo's own axes keep Y up for an upright model and lean with a tilted one", () => {
+	const axis = (rotation: [number, number, number], x: number, y: number, z: number) =>
+		new THREE.Vector3(x, y, z).applyQuaternion(gizmoOrientation(objectMatrix({ position: [3, 4, 5], rotation, scale: 2 })));
+	for (const yaw of [0, 36.5, 90, 215]) expect(axis(uprightRotation(yaw), 0, 1, 0).y).toBeCloseTo(1, 5);
+	// Facing 90 the model lines up with the world, so Local and Global look the same.
+	expect(axis(uprightRotation(90), 1, 0, 0).x).toBeCloseTo(1, 5);
+	expect(axis(uprightRotation(90), 0, 0, 1).z).toBeCloseTo(1, 5);
+	// Tilted, Y is still the model's own up.
+	const tilted: [number, number, number] = [20, 70, -35];
+	const up = new THREE.Vector3(0, 0, 1).transformDirection(objectMatrix({ position: [0, 0, 0], rotation: tilted, scale: 1 }));
+	expect(axis(tilted, 0, 1, 0).distanceTo(up)).toBeCloseTo(0, 5);
+});
+
+test('a local move snaps to whole steps along its own axes', () => {
+	const turned = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.6);
+	const along = new THREE.Vector3(1, 0, 0).applyQuaternion(turned);
+	const snapped = snapAlong(along.clone().multiplyScalar(2.7), turned, 1);
+	expect(snapped.distanceTo(along.clone().multiplyScalar(3))).toBeCloseTo(0, 5);
+	expect(snapAlong(along.clone().multiplyScalar(0.4), turned, 1).length()).toBeCloseTo(0, 5);
 });
