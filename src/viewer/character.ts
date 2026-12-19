@@ -544,9 +544,12 @@ export class Character {
 		return true;
 	}
 
-	/** Follows the walker: its place, size, the way it faces, its animation; hidden when the camera's in its head. */
+	/** Left out of the view while playing (H), as when the camera is in its head; it still walks and collides. */
+	hidden = false;
+
+	/** Follows the walker: its place, size, the way it faces, its animation; hidden when the camera's in its head or by choice. */
 	update(dt: number, walker: WalkControls): void {
-		this.group.visible = walker.active && !walker.firstPerson;
+		this.group.visible = walker.active && !walker.firstPerson && !this.hidden;
 		if (!walker.active) {
 			// Back on foot later, it stands rather than carrying on where it left off.
 			this.model?.animator.cancelEmote();

@@ -1707,6 +1707,14 @@ export class SceneEditor {
 			return;
 		}
 		if (this.walker.active && e.code === 'Escape') return this.setTarget(null);
+		// H while playing takes the avatar out of the view and brings it back.
+		if (this.walker.active && e.code === 'KeyH' && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+			if (!e.repeat) {
+				this.character.hidden = !this.character.hidden;
+				this.onNotice(this.character.hidden ? 'Avatar hidden: H shows it again' : 'Avatar shown');
+			}
+			return;
+		}
 		if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
 			e.preventDefault();
 			if (e.shiftKey) this.redo();
