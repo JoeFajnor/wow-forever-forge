@@ -82,7 +82,7 @@ export class SceneControls {
 	setPlaying(playing: boolean): void {
 		this.play.querySelector('.ds-icon')?.replaceWith(icon(playing ? 'scene' : 'play', { size: 'sm' }));
 		this.play.querySelector('.ds-button-label')!.textContent = playing ? 'Edit' : 'Play';
-		const keys = 'double-tap Space to fly, Alt+Z hides the interface';
+		const keys = 'double-tap Space to fly, / hides the interface';
 		this.play.title = playing ? `Back to editing, with the camera where the player stands (${keys})` : `Walk the scene as your character (while playing: ${keys})`;
 	}
 
