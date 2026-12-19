@@ -321,6 +321,7 @@ export class SceneEditor {
 		this.camera = new THREE.PerspectiveCamera(60, 1, NEAR, FAR);
 		this.controls = new FlyControls(this.camera, canvas);
 		this.walker = new WalkControls(this.camera, canvas);
+		this.walker.onFlyChange = (flying) => this.onNotice(flying ? 'Flying: Space rises, X sinks, double-tap Space to stop' : 'Stopped flying');
 		this.controls.onTakeOver = () => this.setPlaying(false);
 		// Editing views from a fixed distance: the wheel doesn't zoom.
 		this.controls.zoomable = false;
@@ -1006,7 +1007,7 @@ export class SceneEditor {
 	/** Called whenever play mode starts or ends, for the top bar's Edit/Play button. */
 	onPlayChange: (playing: boolean) => void = () => {};
 
-	/** Alt+Z while playing (spec 7.10): the interface is hidden, nameplates with it. */
+	/** / (or Alt+Z, as in the game) while playing (spec 7.10): the interface is hidden, nameplates with it. */
 	private uiHidden = false;
 
 	/** Hides or shows the interface while playing: body.ui-hidden hides the panels, and the nameplates go with them. */
@@ -1691,7 +1692,13 @@ export class SceneEditor {
 	private readonly onKeyDown = (e: KeyboardEvent): void => {
 		if (this.disposed) return;
 		if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
-		// Alt+Z (Option+Z) while playing hides and shows the interface, as in the game.
+		// / (with or without Cmd or Ctrl) while playing hides and shows the interface; so does Alt+Z
+		// (Option+Z), as in the game. The browser's own quick find on / is kept off.
+		if (e.code === 'Slash' && this.walker.active && !e.altKey && !e.shiftKey) {
+			e.preventDefault();
+			if (!e.repeat) this.setUiHidden(!this.uiHidden);
+			return;
+		}
 		if (e.altKey) {
 			if (e.code === 'KeyZ' && !e.ctrlKey && !e.metaKey && this.walker.active && !e.repeat) {
 				e.preventDefault();
@@ -1700,6 +1707,14 @@ export class SceneEditor {
 			return;
 		}
 		if (this.walker.active && e.code === 'Escape') return this.setTarget(null);
+		// H while playing takes the avatar out of the view and brings it back.
+		if (this.walker.active && e.code === 'KeyH' && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+			if (!e.repeat) {
+				this.character.hidden = !this.character.hidden;
+				this.onNotice(this.character.hidden ? 'Avatar hidden: H shows it again' : 'Avatar shown');
+			}
+			return;
+		}
 		if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
 			e.preventDefault();
 			if (e.shiftKey) this.redo();
