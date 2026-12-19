@@ -321,6 +321,7 @@ export class SceneEditor {
 		this.camera = new THREE.PerspectiveCamera(60, 1, NEAR, FAR);
 		this.controls = new FlyControls(this.camera, canvas);
 		this.walker = new WalkControls(this.camera, canvas);
+		this.walker.onFlyChange = (flying) => this.onNotice(flying ? 'Flying: Space rises, X sinks, double-tap Space to stop' : 'Stopped flying');
 		this.controls.onTakeOver = () => this.setPlaying(false);
 		// Editing views from a fixed distance: the wheel doesn't zoom.
 		this.controls.zoomable = false;

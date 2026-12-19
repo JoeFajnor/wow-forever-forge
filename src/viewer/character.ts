@@ -219,7 +219,8 @@ class Animator {
 			if (emote) return emote;
 		}
 
-		if (w.state === 'swim') {
+		if (w.state === 'swim' || w.state === 'fly') {
+			// Flying looks like swimming through the air: the race models have no flying animations of their own.
 			// Mostly upward: the swimming-up animation. Down (sinking, diving) is Swim, tilted (see swimTilt).
 			const up = w.velocity.y;
 			const across = Math.hypot(w.velocity.x, w.velocity.z);
@@ -227,7 +228,7 @@ class Animator {
 			if (up < -SWIM_VERTICAL && -up >= across) return { id: ANIM.Swim, rate: 1 };
 			if (!moving) return { id: ANIM.SwimIdle, rate: 1 };
 			const id = forward < 0 ? ANIM.SwimBackwards : forward === 0 ? (right < 0 ? ANIM.SwimLeft : ANIM.SwimRight) : ANIM.Swim;
-			const reference = forward < 0 ? SWIM_BACK_SPEED : SWIM_SPEED;
+			const reference = w.state === 'fly' ? w.moveSpeed : forward < 0 ? SWIM_BACK_SPEED : SWIM_SPEED;
 			return { id, rate: Math.max(0.5, w.moveSpeed / reference) };
 		}
 		if (w.state === 'air') {
@@ -584,7 +585,7 @@ export class Character {
  * swimming backwards.
  */
 function swimTilt(walker: WalkControls, animator: Animator): number {
-	if (walker.state !== 'swim' || walker.intent.x < 0) return 0;
+	if ((walker.state !== 'swim' && walker.state !== 'fly') || walker.intent.x < 0) return 0;
 	if (animator.playing === ANIM.SwimUp && animator.has(ANIM.SwimUp)) return 0;
 	const up = walker.velocity.y;
 	if (Math.abs(up) < SWIM_VERTICAL) return 0;
@@ -595,7 +596,7 @@ function swimTilt(walker: WalkControls, animator: Animator): number {
 /** The body's turn from the facing for the way the character moves (see Character). */
 export function bodyTurn(walker: WalkControls): number {
 	const { x: forward, y: right } = walker.intent;
-	if (!right || walker.state === 'swim') return 0;
+	if (!right || walker.state === 'swim' || walker.state === 'fly') return 0;
 	// Sideways: face that way. Forward diagonals: halfway. Backward diagonals: turned the other way, backing off.
 	const side = -right * (Math.PI / 2);
 	return forward > 0 ? side / 2 : forward < 0 ? -side / 2 : side;

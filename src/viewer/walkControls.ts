@@ -43,6 +43,12 @@ const SWIM_FLOAT = 0.75;
 const SWIM_BAND = 0.12;
 /** Rising and sinking in water (Space, X), yd/s. */
 const SWIM_RISE = 4;
+/** Flying (double-tap Space): forward and back, and rising and sinking (Space, X), yd/s. */
+export const FLY_SPEED = 14;
+const FLY_BACK_SPEED = 7;
+const FLY_RISE = 10;
+/** Two Space presses this close together (ms) start or stop flying. */
+const DOUBLE_TAP = 300;
 /** Out of the water, a shore up to this far above the surface can be climbed onto. */
 const SHORE_CLIMB = 0.6;
 
@@ -103,7 +109,7 @@ export interface WalkWorld {
 	liquid(at: THREE.Vector3): { surface: number; sea: boolean } | null;
 }
 
-export type WalkState = 'settling' | 'ground' | 'air' | 'swim';
+export type WalkState = 'settling' | 'ground' | 'air' | 'swim' | 'fly';
 
 /** Shortest signed difference between two angles. */
 export function angleDelta(from: number, to: number): number {
@@ -115,8 +121,8 @@ const UP = new THREE.Vector3(0, 1, 0);
 
 /**
  * A character on foot, moved as in World of Warcraft, with a camera orbiting behind it. W/S run
- * and backpedal, A/D turn (strafe while the right button is held), Q/E strafe, Space jumps; the
- * mouse turns the camera, and with the right button held the character too; the wheel zooms.
+ * and backpedal, A/D turn (strafe while the right button is held), Q/E strafe, Space jumps, and
+ * a double tap of Space starts or stops flying; the mouse turns the camera, and with the right button held the character too; the wheel zooms.
  * As in the game, the mouse stays shown, and is hidden only while turning: dragging with the
  * left button turns the camera, and holding the right button turns the character too.
  */
@@ -164,6 +170,10 @@ export class WalkControls {
 	private dragging = false;
 	active = false;
 	world: WalkWorld | null = null;
+	/** When Space last went down (ms), to tell a double tap. */
+	private lastSpace = -Infinity;
+	/** Called when flying starts or stops. */
+	onFlyChange: (flying: boolean) => void = () => {};
 
 	constructor(
 		private readonly camera: THREE.PerspectiveCamera,
@@ -229,7 +239,18 @@ export class WalkControls {
 		window.addEventListener('keydown', (e) => {
 			if (!this.active || isTyping(e) || e.ctrlKey || e.metaKey || e.altKey) return;
 			this.keys.add(e.code);
-			if (e.code === 'Space') e.preventDefault();
+			if (e.code === 'Space') {
+				e.preventDefault();
+				if (!e.repeat) {
+					const now = performance.now();
+					if (now - this.lastSpace < DOUBLE_TAP) {
+						this.lastSpace = -Infinity;
+						this.setFlying(!this.flying);
+					} else {
+						this.lastSpace = now;
+					}
+				}
+			}
 			if ((e.code === 'NumpadDivide' || e.code === 'Backslash') && !e.repeat) this.walkMode = !this.walkMode;
 		});
 		window.addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -371,10 +392,35 @@ export class WalkControls {
 	/** Set by place: once its ground has loaded, the character falls to it rather than being put on it. */
 	private dropping = false;
 
+	get flying(): boolean {
+		return this.state === 'fly';
+	}
+
+	/**
+	 * Takes off where it is, hovering, or stops flying and falls (to the ground, or into water).
+	 * Not while it is still being put down at the start.
+	 */
+	setFlying(on: boolean): void {
+		if (on === this.flying || this.state === 'settling') return;
+		if (on) {
+			this.state = 'fly';
+			this.velocity.set(0, 0, 0);
+			this.sliding = false;
+			this.airTime = 0;
+			this.jumped = false;
+			this.ground = null;
+		} else {
+			this.velocity.set(0, 0, 0);
+			this.leaveGround(false);
+		}
+		this.onFlyChange(on);
+	}
+
 	/** Starts: takes the keys and mouse. */
 	start(): void {
 		this.active = true;
 		this.keys.clear();
+		this.lastSpace = -Infinity;
 		// Walking, the mouse is shown, and hidden only while the right button is held.
 		this.release();
 	}
@@ -490,6 +536,9 @@ export class WalkControls {
 				break;
 			case 'swim':
 				this.swim(dt);
+				break;
+			case 'fly':
+				this.fly(dt);
 				break;
 		}
 		this.speed = dt > 0 ? Math.hypot(this.position.x - before.x, this.position.z - before.z) / dt : 0;
@@ -753,6 +802,55 @@ export class WalkControls {
 		this.velocity.y = dt > 0 ? (y - p.y) / dt : 0;
 		p.y = y;
 		if (!water) this.leaveGround(false);
+	}
+
+	/**
+	 * Flying: hovers where it is; the keys move it as on foot but faster, and while steering with
+	 * the right button forward follows the camera up and down, as swimming does. Space rises and X
+	 * sinks. Walls and ceilings stop it, and the ground holds it up (it skims along it, lifted
+	 * over anything a step high) without ending the flight; water is flown through.
+	 */
+	private fly(dt: number): void {
+		const p = this.position;
+		const { x: forward, y: right } = this.intent;
+		const want = new THREE.Vector3();
+		this.moveSpeed = 0;
+		let rise = 0;
+		if (forward || right) {
+			const speed = this.walkMode ? WALK_SPEED : forward < 0 ? FLY_BACK_SPEED : FLY_SPEED;
+			const f = this.facing;
+			const climb = this.steering ? this.pitch : 0;
+			const along = Math.cos(climb) * forward;
+			want.set(-Math.sin(f) * along + Math.cos(f) * right, Math.sin(climb) * forward, -Math.cos(f) * along - Math.sin(f) * right);
+			want.normalize().multiplyScalar(speed);
+			this.moveSpeed = speed;
+			rise = want.y;
+			want.y = 0;
+		}
+		if (this.keys.has('Space')) rise += FLY_RISE;
+		if (this.keys.has('KeyX')) rise -= FLY_RISE;
+
+		const start = p.clone();
+		this.moveAcross(want.clone().multiplyScalar(dt));
+		if (this.intoTerrain(start, start.y + STEP_UP)) p.copy(start);
+		// Skimming the ground: lifted over a rise or a step rather than stopped by it.
+		const under = this.floorAt(p.x, p.z, start.y + STEP_UP, start.y - 0.01);
+		if (under && under.y > p.y) p.y = under.y;
+
+		let y = p.y + rise * dt;
+		if (rise > 0) {
+			// The head hits a ceiling.
+			const head = p.clone().setY(p.y + this.height);
+			if (this.world!.nearBuilding(head, rise * dt + 1)) {
+				const hit = this.world!.cast(head, UP, rise * dt + 0.05);
+				if (hit) y = p.y + Math.max(0, hit.distance - 0.05);
+			}
+		} else if (rise < 0) {
+			const floor = this.floorAt(p.x, p.z, p.y + 0.1, y - 0.01);
+			if (floor && floor.y > y) y = floor.y;
+		}
+		this.velocity.set(want.x, dt > 0 ? (y - p.y) / dt : 0, want.z);
+		p.y = y;
 	}
 
 	/** The camera behind and above the character's head, pulled in front of anything in between. */
