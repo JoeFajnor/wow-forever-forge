@@ -1715,6 +1715,11 @@ export class SceneEditor {
 			}
 			return;
 		}
+		// [ and ] while playing slow the player down and speed it up, a step a press.
+		if (this.walker.active && (e.code === 'BracketLeft' || e.code === 'BracketRight') && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+			if (!e.repeat) this.onNotice(`Speed ${this.walker.stepSpeed(e.code === 'BracketRight' ? 1 : -1) * 100}%`);
+			return;
+		}
 		if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
 			e.preventDefault();
 			if (e.shiftKey) this.redo();
