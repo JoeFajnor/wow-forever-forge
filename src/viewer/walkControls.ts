@@ -47,6 +47,8 @@ const SWIM_RISE = 4;
 export const FLY_SPEED = 14;
 const FLY_BACK_SPEED = 7;
 const FLY_RISE = 10;
+/** What the speeds above can be multiplied by ([ and ] step through them while playing). */
+export const SPEED_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 /** Two Space presses this close together (ms) start or stop flying. */
 const DOUBLE_TAP = 300;
 /** Out of the water, a shore up to this far above the surface can be climbed onto. */
@@ -147,6 +149,8 @@ export class WalkControls {
 	private hasStood = false;
 	/** Walking rather than running (the walk key toggles). */
 	walkMode = false;
+	/** Multiplies how fast it moves on foot, swimming and flying, one of SPEED_STEPS; jumps, falls and turns keep theirs. */
+	speedScale = 1;
 	/** On a slope too steep to stand on: sliding down it. */
 	sliding = false;
 	/** Seconds since leaving the ground, and whether that was a jump. */
@@ -416,6 +420,13 @@ export class WalkControls {
 		this.onFlyChange(on);
 	}
 
+	/** Moves faster (+1) or slower (-1) by one of SPEED_STEPS, as far as they go, and returns the new multiplier. */
+	stepSpeed(by: 1 | -1): number {
+		const next = SPEED_STEPS.indexOf(this.speedScale) + by;
+		this.speedScale = SPEED_STEPS[THREE.MathUtils.clamp(next, 0, SPEED_STEPS.length - 1)]!;
+		return this.speedScale;
+	}
+
 	/** Starts: takes the keys and mouse. */
 	start(): void {
 		this.active = true;
@@ -510,9 +521,10 @@ export class WalkControls {
 		const out = new THREE.Vector3();
 		this.moveSpeed = 0;
 		if (!forward && !right) return out;
-		const speed = swimming
+		const base = swimming
 			? forward < 0 ? SWIM_BACK_SPEED : SWIM_SPEED
 			: this.walkMode ? WALK_SPEED : forward < 0 ? BACK_SPEED : RUN_SPEED;
+		const speed = base * this.speedScale;
 		const f = this.facing;
 		out.set(-Math.sin(f) * forward + Math.cos(f) * right, 0, -Math.cos(f) * forward - Math.sin(f) * right);
 		this.moveSpeed = speed;
@@ -524,6 +536,16 @@ export class WalkControls {
 		if (!world || dt <= 0) return;
 		this.readInput(dt);
 		const before = this.position.clone();
+		// Sped up, it goes in pieces no longer than a frame's move at the usual speed, so slopes and
+		// steps it can climb (STEP_UP, SNAP_DOWN a move) don't stop it or throw it off.
+		const pieces = Math.max(1, Math.ceil(this.speedScale));
+		for (let i = 0; i < pieces; i++) this.move(dt / pieces);
+		this.speed = dt > 0 ? Math.hypot(this.position.x - before.x, this.position.z - before.z) / dt : 0;
+		this.updateCamera(dt);
+	}
+
+	/** Moves the character for what it's doing: being put down, on foot, falling, swimming or flying. */
+	private move(dt: number): void {
 		switch (this.state) {
 			case 'settling':
 				this.settle(dt);
@@ -541,8 +563,6 @@ export class WalkControls {
 				this.fly(dt);
 				break;
 		}
-		this.speed = dt > 0 ? Math.hypot(this.position.x - before.x, this.position.z - before.z) / dt : 0;
-		this.updateCamera(dt);
 	}
 
 	/** Holds still until the ground under the character has loaded, then stands on it. */
@@ -769,8 +789,8 @@ export class WalkControls {
 			return;
 		}
 		let rise = 0;
-		if (this.keys.has('Space')) rise += SWIM_RISE;
-		if (this.keys.has('KeyX')) rise -= SWIM_RISE;
+		if (this.keys.has('Space')) rise += SWIM_RISE * this.speedScale;
+		if (this.keys.has('KeyX')) rise -= SWIM_RISE * this.speedScale;
 		// Steering, forward follows the camera up and down, as in the game, once under the surface.
 		if (this.steering && this.intent.x > 0) {
 			const dive = Math.sin(this.pitch) * want.length();
@@ -817,7 +837,7 @@ export class WalkControls {
 		this.moveSpeed = 0;
 		let rise = 0;
 		if (forward || right) {
-			const speed = this.walkMode ? WALK_SPEED : forward < 0 ? FLY_BACK_SPEED : FLY_SPEED;
+			const speed = (this.walkMode ? WALK_SPEED : forward < 0 ? FLY_BACK_SPEED : FLY_SPEED) * this.speedScale;
 			const f = this.facing;
 			const climb = this.steering ? this.pitch : 0;
 			const along = Math.cos(climb) * forward;
@@ -827,8 +847,8 @@ export class WalkControls {
 			rise = want.y;
 			want.y = 0;
 		}
-		if (this.keys.has('Space')) rise += FLY_RISE;
-		if (this.keys.has('KeyX')) rise -= FLY_RISE;
+		if (this.keys.has('Space')) rise += FLY_RISE * this.speedScale;
+		if (this.keys.has('KeyX')) rise -= FLY_RISE * this.speedScale;
 
 		const start = p.clone();
 		this.moveAcross(want.clone().multiplyScalar(dt));
